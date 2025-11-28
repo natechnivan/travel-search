@@ -1,15 +1,17 @@
 import * as React from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { FixedSizeList, ListChildComponentProps } from 'react-window';
+import InfiniteLoader from 'react-window-infinite-loader';
 import { useFilters } from '../filters/filters-context';
 import { useHotelsInfinite } from './useHotels';
 import { HotelCard } from '../hotels/HotelCard';
+import type { QueryParams, Hotel } from './types';
 
 export function VirtualInfiniteList({
   queryKey,
   queryParams
 }: {
   queryKey: unknown[];
-  queryParams: any;
+  queryParams: QueryParams;
 }) {
   const { state: filters } = useFilters();
 
@@ -22,38 +24,34 @@ export function VirtualInfiniteList({
   } = useHotelsInfinite(queryKey, { ...filters, ...queryParams, pageSize: 20 });
 
   // Flatten pages -> items
-  const items = React.useMemo(
-    () => (data?.pages ? data.pages.flatMap((p: any) => p.items) : []),
+  const items: Hotel[] = React.useMemo(
+    () => (data?.pages ? (data.pages as { items: Hotel[] }[]).flatMap((p) => p.items) : []),
     [data]
   );
 
-  // Container ref (scrollable element)
-  const parentRef = React.useRef<HTMLDivElement>(null);
+  // Container ref (scrollable element) and measure height
+  const parentRef = React.useRef<HTMLDivElement | null>(null);
+  const [height, setHeight] = React.useState<number>(() => Math.round(window.innerHeight * 0.7));
+  React.useLayoutEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const set = () => setHeight(el.clientHeight);
+    set();
+    window.addEventListener('resize', set);
+    return () => window.removeEventListener('resize', set);
+  }, []);
 
-  // Virtualizer
-  const rowVirtualizer = useVirtualizer({
-    count: hasNextPage ? items.length + 1 : items.length, // add one "loader" row if more pages
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => 92, // row height estimate (px)
-    overscan: 5
-  });
-
-  // When user scrolls near the end, fetch next page
-  React.useEffect(() => {
-    const virtualItems = rowVirtualizer.getVirtualItems();
-    const last = virtualItems[virtualItems.length - 1];
-    if (!last) return;
-
-    const isLoaderRow = last.index >= items.length; // the extra "loader" row
-    if (isLoaderRow && hasNextPage && !isFetchingNextPage) {
-      fetchNextPage();
+  const itemCount = hasNextPage ? items.length + 1 : items.length;
+  const isItemLoaded = (index: number) => index < items.length;
+  const loadMoreItems = React.useCallback(async (_startIndex: number, _stopIndex: number) => {
+    if (hasNextPage && !isFetchingNextPage) {
+      await fetchNextPage();
     }
-  }, [rowVirtualizer.getVirtualItems(), items.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
   if (isLoading) return <div>Loading…</div>;
 
-  const totalSize = rowVirtualizer.getTotalSize();
-  const virtualItems = rowVirtualizer.getVirtualItems();
+  const itemSize = 92;
 
   return (
     <div
@@ -67,43 +65,40 @@ export function VirtualInfiniteList({
         background: '#fff'
       }}
     >
-      <div
-        style={{
-          height: totalSize,
-          width: '100%',
-          position: 'relative'
-        }}
+      <InfiniteLoader
+        isItemLoaded={isItemLoaded}
+        itemCount={itemCount}
+        loadMoreItems={loadMoreItems}
       >
-        {virtualItems.map(vi => {
-          const isLoaderRow = vi.index >= items.length;
-
-          return (
-            <div
-              key={vi.key}
-              data-index={vi.index}
-              ref={rowVirtualizer.measureElement}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                transform: `translateY(${vi.start}px)`,
-                height: vi.size
-              }}
-            >
-              {isLoaderRow ? (
-                hasNextPage ? (
-                  <div style={{ padding: 12 }}>Loading…</div>
-                ) : (
-                  <div style={{ padding: 12, opacity: 0.6 }}>No more results</div>
-                )
-              ) : (
-                <HotelCard {...items[vi.index]} />
-              )}
-            </div>
-          );
-        })}
-      </div>
+          {({ onItemsRendered, ref }: { onItemsRendered: (props: { visibleStartIndex: number; visibleStopIndex: number }) => void; ref: React.Ref<any> }) => (
+          <FixedSizeList
+            height={height}
+            width="100%"
+            itemCount={itemCount}
+            itemSize={itemSize}
+            onItemsRendered={onItemsRendered}
+            itemKey={(index: number) => items[index]?.id ?? `loader-${index}`}
+            ref={ref as React.Ref<any>}
+          >
+            {({ index, style }: ListChildComponentProps) => {
+              const isLoaderRow = index >= items.length;
+              return (
+                <div style={style}>
+                  {isLoaderRow ? (
+                    hasNextPage ? (
+                      <div style={{ padding: 12 }}>Loading…</div>
+                    ) : (
+                      <div style={{ padding: 12, opacity: 0.6 }}>No more results</div>
+                    )
+                  ) : (
+                    <HotelCard {...items[index]} />
+                  )}
+                </div>
+              );
+            }}
+          </FixedSizeList>
+        )}
+      </InfiniteLoader>
     </div>
   );
 }

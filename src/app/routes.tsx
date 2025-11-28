@@ -12,7 +12,7 @@ export function SearchPage(){
       <div style={{display:'flex',gap:8,alignItems:'center'}}>
         <SortBar onChange={setQueryParams}/>
         <label>Mode:&nbsp;
-          <select value={mode} onChange={e=>setMode(e.target.value as any)}>
+          <select value={mode} onChange={e=>setMode(e.target.value as 'infinite'|'paged')}>
             <option value="infinite">Infinite</option>
             <option value="paged">Paged</option>
           </select>
